@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,13 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.nativeCanvas
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
@@ -136,6 +138,24 @@ object SystemController {
         } catch (_: Exception) { false }
     }
 
+    fun isRotationLocked(context: Context): Boolean {
+        return try {
+            Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 0
+        } catch (_: Exception) { false }
+    }
+
+    fun toggleRotationLock(context: Context): Boolean {
+        return try {
+            val current = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
+            val next = if (current == 1) 0 else 1
+            Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, next)
+            next == 0
+        } catch (_: Exception) {
+            openDisplay(context)
+            false
+        }
+    }
+
     fun openWifi(context: Context) = safeStart(context, Settings.ACTION_WIFI_SETTINGS)
     fun openBluetooth(context: Context) = safeStart(context, Settings.ACTION_BLUETOOTH_SETTINGS)
     fun openAirplane(context: Context) = safeStart(context, Settings.ACTION_AIRPLANE_MODE_SETTINGS)
@@ -143,6 +163,7 @@ object SystemController {
     fun openBatterySaver(context: Context) = safeStart(context, Settings.ACTION_BATTERY_SAVER_SETTINGS)
     fun openDisplay(context: Context) = safeStart(context, Settings.ACTION_DISPLAY_SETTINGS)
     fun openNotificationAccess(context: Context) = safeStart(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+    fun openCast(context: Context) = safeStart(context, Settings.ACTION_CAST_SETTINGS)
 
     private fun safeStart(context: Context, action: String) {
         try { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
@@ -207,16 +228,19 @@ class LockScreenActivity : ComponentActivity() {
             }
             val timeStr = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) }
             val dateStr = remember(now) { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now) }
-            val wpId = Prefs.getInt(context, "lock_wallpaper", 7)
+            val wpId = Prefs.getInt(context, "lock_wallpaper", 6)
             val notifs by NotificationRepository.items.collectAsState()
             var torch by remember { mutableStateOf(SystemController.getTorchState()) }
             var dragAccum by remember { mutableStateOf(0f) }
+
+            val dragOffset by animateFloatAsState(targetValue = if (dragAccum < -80f) -400f else 0f, label = "unlock")
 
             BackHandler { finish() }
 
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { translationY = dragOffset }
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onDragEnd = {
@@ -228,7 +252,12 @@ class LockScreenActivity : ComponentActivity() {
                     }
             ) {
                 Canvas(Modifier.fillMaxSize()) {
-                    WallpaperEngine.drawGradient(drawContext.canvas.nativeCanvas, size.width, size.height, wpId)
+                    WallpaperEngine.drawGradient(
+                        drawContext.canvas.nativeCanvas,
+                        size.width,
+                        size.height,
+                        wpId
+                    )
                 }
                 Box(
                     Modifier
@@ -236,9 +265,9 @@ class LockScreenActivity : ComponentActivity() {
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.40f),
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = 0.55f)
+                                    Color.Black.copy(alpha = 0.65f)
                                 )
                             )
                         )
@@ -250,43 +279,52 @@ class LockScreenActivity : ComponentActivity() {
                         .padding(horizontal = 20.dp, vertical = 36.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(16.dp))
+                    // Lock icon
+                    Text("🔒", color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp)
+                    Spacer(Modifier.height(6.dp))
+                    // Date ABOVE time (iOS style)
                     Text(
-                        "iOS 27 Lock Screen",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        dateStr,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(8.dp))
                     Text(
                         timeStr,
                         color = Color.White,
-                        fontSize = 82.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        dateStr,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 16.sp
+                        fontSize = 86.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-2).sp
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
+                    // Lock Screen widgets row
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column {
-                            Text("☀ Cerah", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Suhu nyaman • Angin ringan", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(12.dp)
+                        ) {
+                            Text("☀ 27°", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Cerah • Jakarta", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("Baterai", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(12.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
                             val b = rememberBatteryPercent()
-                            Text("$b%", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("🔋 $b%", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Baterai", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
                         }
                     }
 
@@ -330,7 +368,7 @@ class LockScreenActivity : ComponentActivity() {
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    Text("Geser ke atas untuk membuka kunci", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Text("Geser ke atas untuk membuka kunci", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
                     Spacer(Modifier.height(16.dp))
 
                     Row(
@@ -338,12 +376,12 @@ class LockScreenActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         LockQuickButton(
-                            label = if (torch) "🔦 ON" else "🔦 Senter",
+                            label = "🔦",
                             active = torch
                         ) {
                             torch = SystemController.toggleTorch(context)
                         }
-                        LockQuickButton(label = "📷 Kamera", active = false) {
+                        LockQuickButton(label = "📷", active = false) {
                             try {
                                 val i = Intent("android.media.action.STILL_IMAGE_CAMERA")
                                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -361,13 +399,13 @@ class LockScreenActivity : ComponentActivity() {
 private fun LockQuickButton(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(58.dp)
+            .size(60.dp)
             .clip(CircleShape)
-            .background(if (active) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.4f))
+            .background(if (active) Color.White.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.42f))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = Color.White, fontSize = 11.sp)
+        Text(label, color = Color.White, fontSize = 20.sp)
     }
 }
 
