@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -362,10 +363,10 @@ fun IOS27LauncherRoot() {
 
                         items(homeGridApps, key = { it.packageName }) { app ->
                             val scale by animateFloatAsState(
-                                targetValue = if (launchedScalePkg == app.packageName) 0.86f else 1f,
-                                animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
-                                label = "iconScale"
-                            )
+    targetValue = if (launchedScalePkg == app.packageName) 0.86f else 1f,
+    animationSpec = spring<Float>(dampingRatio = 0.65f, stiffness = 500f),
+    label = "iconScale"
+)
                             AppIconView(
                                 app = app,
                                 style = iconStyle,
